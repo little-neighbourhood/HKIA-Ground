@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>HKG 機場地勤日常模擬器</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    body, html {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: 'Noto Sans TC', 'Inter', sans-serif;
+      background-color: #0f172a;
+      color: #f8fafc;
+    }
+    #gameCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+    /* Custom scrollbar for PIL & Phone */
+    ::-webkit-scrollbar {
+      width: 5px;
+      height: 5px;
+    }
+    ::-webkit-scrollbar-track {
+      background: rgba(15, 23, 42, 0.2);
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.5);
+      border-radius: 9999px;
+    }
+    @keyframes pulseFast {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.35; transform: scale(1.06); }
+    }
+    .animate-final-call {
+      animation: pulseFast 0.7s infinite;
+    }
+    @keyframes scanLine {
+      0% { top: 8%; }
+      50% { top: 88%; }
+      100% { top: 8%; }
+    }
+    .scanner-laser {
+      animation: scanLine 2.2s ease-in-out infinite;
+    }
+  </style>
+</head>
+<body class="relative w-screen h-screen overflow-hidden bg-slate-900">
+
+  <!-- Main 2.5D Airport Canvas -->
+  <canvas id="gameCanvas"></canvas>
+
+  <!-- Top HUD Bar -->
+  <header id="topHud" class="fixed top-0 left-0 right-0 z-20 flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-slate-950/90 backdrop-blur-md border-b border-slate-700/80 shadow-lg">
+    <!-- Left: Stage & Flight Info -->
+    <div class="flex items-center gap-2 sm:gap-3">
+      <div class="flex items-center gap-1.5 bg-amber-500/20 border border-amber-400/50 px-2.5 py-1 rounded-lg">
+        <span class="text-amber-400 font-black text-xs sm:text-sm tracking-wider" id="hudStageBadge">STAGE 1/3</span>
+        <span class="text-slate-200 font-bold text-xs sm:text-sm" id="hudStageName">到達前準備</span>
+      </div>
+      <div class="flex items-center gap-2 bg-slate-800/90 border border-slate-700 px-2.5 py-1 rounded-lg">
+        <span class="text-sky-400 font-extrabold text-xs sm:text-sm" id="hudFlightNo">CX888</span>
+        <span class="text-slate-400 text-xs">|</span>
+        <span class="text-emerald-400 font-bold text-xs sm:text-sm" id="hudGateNo">GATE 24</span>
+        <span class="text-slate-400 text-xs hidden sm:inline">|</span>
+        <span class="text-amber-300 font-mono font-bold text-xs sm:text-sm hidden sm:inline" id="hudClock">ETA -15m</span>
+      </div>
+    </div>
+
+    <!-- Center: Dynamic Objective Banner -->
+    <div id="hudObjective" class="order-3 w-full sm:order-2 sm:w-auto flex-1 max-w-xl mx-auto text-center bg-slate-800/80 border border-slate-600/60 px-3 py-1 rounded-lg text-xs sm:text-sm font-medium text-sky-100 truncate">
+      📋 請先打開「航班特別事項 (PIL)」查閱本班機特別乘客及注意事項
+    </div>
+
+    <!-- Right: Score, Complaints & Gear Buttons -->
+    <div class="order-2 sm:order-3 flex items-center gap-1.5 sm:gap-2">
+      <div class="flex items-center gap-2 bg-slate-800/90 border border-slate-700 px-2.5 py-1 rounded-lg text-xs sm:text-sm">
+        <span class="text-emerald-400 font-bold">評分: <span id="hudScore">100</span></span>
+        <span class="text-rose-400 font-bold">投訴: <span id="hudComplaints">0</span></span>
+      </div>
+      <button id="btnOpenPil" class="relative flex items-center gap-1 bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white font-bold text-xs sm:text-sm px-2.5 py-1.5 rounded-lg shadow transition cursor-pointer">
+        <span>📋</span>
+        <span class="hidden md:inline">航班特別事項 (PIL)</span>
+        <span class="md:hidden">PIL</span>
+        <span id="pilUnreadDot" class="absolute -top-1 -right-1 w-2.5 h-2.5 bg-rose-500 rounded-full animate-ping"></span>
+      </button>
+      <button id="btnOpenPhone" class="relative flex items-center gap-1 bg-sky-600 hover:bg-sky-500 active:scale-95 text-white font-bold text-xs sm:text-sm px-2.5 py-1.5 rounded-lg shadow transition cursor-pointer">
+        <span>📱</span>
+        <span class="hidden md:inline">公司電話</span>
+        <span class="md:hidden">電話</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Urgent Business Class Alert Banner (Stage 3) -->
+  <div id="bizAlertBanner" class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-30 bg-rose-600/95 border-2 border-amber-300 text-white px-4 py-2 rounded-xl shadow-2xl flex items-center gap-3 animate-bounce">
+    <span class="text-xl">👑</span>
+    <div class="text-xs sm:text-sm font-extrabold">
+      商務艙貴賓 (Business Class) 準備登機！請於 <span id="bizCountdownText" class="text-amber-200 underline text-base">7.0s</span> 內帶入左邊專屬通道！
+    </div>
+  </div>
+
+  <!-- Contextual Action Floating Button (e.g., Doc Check at Counter / Ready to Disembark) -->
+  <div id="floatingActionContainer" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-20 flex flex-wrap justify-center gap-3 pointer-events-none">
+    <button id="btnDocCheckTrigger" class="hidden pointer-events-auto flex items-center gap-2 bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-black text-sm sm:text-base px-5 py-3 rounded-2xl shadow-2xl border-2 border-white transition cursor-pointer">
+      <span>🛂</span>
+      <span>doc check</span>
+    </button>
+    <button id="btnStartStage2" class="hidden pointer-events-auto flex items-center gap-2 bg-emerald-500 hover:bg-emerald-400 active:scale-95 text-slate-950 font-black text-sm sm:text-base px-5 py-3 rounded-2xl shadow-2xl border-2 border-white transition cursor-pointer">
+      <span>🛬</span>
+      <span>航班已泊橋，開始落機（進入第二關）</span>
+    </button>
+    <button id="btnStartStage3" class="hidden pointer-events-auto flex items-center gap-2 bg-sky-500 hover:bg-sky-400 active:scale-95 text-slate-950 font-black text-sm sm:text-base px-5 py-3 rounded-2xl shadow-2xl border-2 border-white transition cursor-pointer">
+      <span>🛫</span>
+      <span>特別乘客已處理完畢，前往第三關</span>
+    </button>
+  </div>
+
+  <!-- Toast Notification Container -->
+  <div id="toastContainer" class="fixed top-20 right-3 z-40 flex flex-col gap-2 max-w-xs sm:max-w-sm pointer-events-none"></div>
+
+  <!-- ================= MODAL 1: PIL (Passenger Information List) ================= -->
+  <div id="pilModal" class="hidden fixed inset-0 z-40 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-3">
+    <div class="bg-slate-900 border border-slate-600 rounded-2xl w-full max-w-2xl max-h-[88vh] flex flex-col shadow-2xl overflow-hidden">
+      <div class="flex items-center justify-between px-4 py-3 bg-indigo-950 border-b border-indigo-700/60">
+        <div class="flex items-center gap-2">
+          <span class="text-xl">📋</span>
+          <div>
+            <h2 class="font-black text-base sm:text-lg text-white">PASSENGER INFORMATION LIST (PIL)</h2>
+            <p class="text-xs text-indigo-300" id="pilSubHeader">HKG 機場地勤航班特別事項簡報</p>
+          </div>
+        </div>
+        <button id="btnClosePil" class="bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer">✕ 關閉</button>
+      </div>
+      <div id="pilContent" class="p-4 overflow-y-auto space-y-4 text-xs sm:text-sm">
+        <!-- Dynamically populated PIL sections -->
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= MODAL 2: COMPANY SMARTPHONE ================= -->
+  <div id="phoneModal" class="hidden fixed inset-0 z-40 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-3">
+    <!-- Smartphone Chassis -->
+    <div class="relative w-full max-w-[360px] h-[610px] max-h-[90vh] bg-slate-950 rounded-[36px] border-[5px] border-slate-700 shadow-2xl flex flex-col overflow-hidden">
+      <!-- Phone Top Notch & Status -->
+      <div class="flex items-center justify-between px-5 pt-2.5 pb-2 bg-slate-900 text-[11px] text-slate-300 border-b border-slate-800">
+        <span class="font-bold">HKG-OPS 5G</span>
+        <div class="w-20 h-4 bg-black rounded-full"></div>
+        <span id="phoneTimeStr">14:25</span>
+      </div>
+
+      <!-- Phone App Navigation Bar -->
+      <div class="flex items-center justify-between px-3 py-2 bg-slate-900/90 border-b border-slate-800">
+        <button id="btnPhoneHome" class="text-xs font-bold text-sky-400 hover:text-sky-300 px-2 py-1 rounded bg-slate-800 cursor-pointer">⊞ 主畫面</button>
+        <span id="phoneAppTitle" class="text-xs font-extrabold text-white tracking-wide">地勤隨身終端</span>
+        <button id="btnClosePhone" class="text-xs font-bold text-rose-400 hover:text-rose-300 px-2 py-1 rounded bg-slate-800 cursor-pointer">收起電話</button>
+      </div>
+
+      <!-- Phone Screen Body -->
+      <div id="phoneBody" class="flex-1 overflow-y-auto p-3.5 bg-gradient-to-b from-slate-900 to-slate-950">
+        <!-- App Views injected here -->
+      </div>
+
+      <!-- Phone Bottom Home Indicator -->
+      <div class="py-2 bg-slate-950 flex justify-center">
+        <div class="w-28 h-1 bg-slate-600 rounded-full"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= MODAL 3: INTERACTION DIALOG (Wheelchair / Transfer / Colleague) ================= -->
+  <div id="interactionModal" class="hidden fixed inset-0 z-40 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-600 rounded-2xl w-full max-w-md p-5 shadow-2xl space-y-4">
+      <div class="flex items-center gap-3">
+        <div id="interIcon" class="text-3xl bg-slate-800 w-12 h-12 rounded-xl flex items-center justify-center border border-slate-700">♿️</div>
+        <div>
+          <h3 id="interTitle" class="font-black text-base sm:text-lg text-white">核對輪椅乘客資料</h3>
+          <p id="interSubtitle" class="text-xs text-slate-400">請核對乘客姓名是否與 PIL 名單相符</p>
+        </div>
+      </div>
+      <div id="interBody" class="bg-slate-800/80 border border-slate-700 rounded-xl p-3.5 text-xs sm:text-sm text-slate-200 space-y-1.5">
+      </div>
+      <div id="interButtons" class="flex flex-col sm:flex-row gap-2 pt-1">
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= MODAL 4: START / STAGE TRANSITION / SUMMARY ================= -->
+  <div id="overlayModal" class="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-md flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-3xl w-full max-w-xl p-6 shadow-2xl space-y-5 text-center">
+      <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-sky-500/20 border border-sky-400/40 text-sky-300 text-xs font-bold">
+        <span>✈️ HONG KONG INTERNATIONAL AIRPORT (VHHH / HKG)</span>
+      </div>
+      <h1 id="overlayTitle" class="text-2xl sm:text-3xl font-black text-white tracking-tight">HKG 機場地勤日常模擬器</h1>
+      <div id="overlayDesc" class="text-left bg-slate-800/80 border border-slate-700 rounded-2xl p-4 text-xs sm:text-sm text-slate-200 space-y-2 leading-relaxed">
+        <p class="font-bold text-amber-300">歡迎返工！今日你負責處理一班由到港至離港轉飛的客機：</p>
+        <ul class="list-disc pl-5 space-y-1 text-slate-300">
+          <li><strong class="text-white">第一關（到達前準備）：</strong>查閱 PIL 特別名單，用手機 <code class="text-sky-300">Allxxxx</code> 預約輪椅、用 <code class="text-sky-300">Airline Ops</code> 聯絡急需轉機航空（收到 👌🏻 代表等埋；收到 👋🏻 需交畀入境同事），並留意 10% 機率出現嘅白車/醫療協助。</li>
+          <li><strong class="text-white">第二關（到達閘口接機）：</strong>旅客落機後協助頭頂有 <code class="text-amber-300">❓</code> 嘅特別乘客：核對輪椅姓名、用 <code class="text-sky-300">HKG</code> App 查詢轉機閘口/行李帶號碼（頭頂彈出數字）、帶搵廁所乘客行入右下角 <code class="text-emerald-300">🚻</code> 方格，直至所有乘客完全離開畫面！</li>
+          <li><strong class="text-white">第三關（離港登機閘口）：</strong>核對離港輪椅及 PIL、帶 <code class="text-amber-300">🛂</code> 乘客到櫃枱用相機比對護照與 Visa、依顯示屏 <code class="text-sky-300">Zone C ➔ B ➔ A</code> 分流排隊（商務艙貴賓出現 7 秒內必須優先帶入左邊通道！）、最後 <code class="text-rose-400">Final Call</code> 收集所有剩餘乘客登機。</li>
+        </ul>
+        <p class="text-[11px] text-slate-400 pt-1">🎮 操作方式：鍵盤 <strong class="text-slate-200">WASD / 方向鍵</strong> 移動，或直接 <strong class="text-slate-200">點擊/觸控畫面地面</strong> 行走及互動。</p>
+      </div>
+      <button id="btnOverlayAction" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 active:scale-98 text-white font-black text-base sm:text-lg shadow-xl transition cursor-pointer">
+        打卡返工！開始第一關
+      </button>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * ============================================================================
+     * HKG 機場地勤日常模擬器 (Hong Kong International Airport Ground Staff Simulator)
+     * Complete Single-File 2.5D Simulation Engine
+     * ============================================================================
+     */
+
+    // --- Web Audio API Sound Synthesizer (No external audio files needed) ---
+    const SoundFX = (() => {
+      let ctx = null;
+      function ensureCtx() {
+        if (!ctx) {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (AudioCtx) ctx = new AudioCtx();
+        }
+        if (ctx && ctx.state === 'suspended') ctx.resume();
+      }
+      function playTone(freq, type = 'sine', duration = 0.15, delay = 0, vol = 0.12) {
+        try {
+          ensureCtx();
+          if (!ctx) return;
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = type;
+          osc.frequency.setValueAtTime(freq, ctx.currentTime + delay);
+          gain.gain.setValueAtTime(vol, ctx.currentTime + delay);
+          gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + delay + duration);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(ctx.currentTime + delay);
+          osc.stop(ctx.currentTime + delay + duration);
+        } catch (e) { /* Ignore audio errors if blocked */ }
+      }
+      return {
+        chime() { // HKG PA Ding-Dong
+          playTone(659.25, 'sine', 0.35, 0, 0.14);
+          playTone(523.25, 'sine', 0.55, 0.28, 0.14);
+        },
+        success() {
+          playTone(587.33, 'triangle', 0.14, 0, 0.13);
+          playTone(880, 'triangle', 0.25, 0.12, 0.14);
+        },
+        error() {
+          playTone(220, 'sawtooth', 0.2, 0, 0.14);
+          playTone(175, 'sawtooth', 0.3, 0.18, 0.14);
+        },
+        shutter() {
+          playTone(1200, 'square', 0.05, 0, 0.08);
+          playTone(800, 'square', 0.06, 0.05, 0.08);
+        },
+        alert() {
+          playTone(880, 'square', 0.12, 0, 0.12);
+          playTone(880, 'square', 0.12, 0.18, 0.12);
+        }
+      };
+    })();
+
+    // --- Real HKG Data Pools ---
+    const HKG_GATES = [
+      ...Array.from({ length: 36 }, (_, i) => i + 1),
+      511, 512, 513, 514, 515,
+      520, 521, 522, 523, 524, 525,
+      ...Array.from({ length: 19 }, (_, i) => i + 201),
+      228, 229, 230
+    ];
+
+    const FLIGHT_TEMPLATES = [
+      { no: 'CX888', airline: 'Cathay Pacific', origin: 'YVR 溫哥華', dest: 'JFK 紐約' },
+      { no: 'CX504', airline: 'Cathay Pacific', origin: 'NRT 東京成田', dest: 'NRT 東京成田' },
+      { no: 'UO624', airline: 'HK Express', origin: 'KIX 大阪關西', dest: 'FUK 福岡' },
+      { no: 'HX236', airline: 'Hong Kong Airlines', origin: 'PVG 上海浦東', dest: 'TPE 台北桃園' },
+      { no: 'CX251', airline: 'Cathay Pacific', origin: 'LHR 倫敦希斯路', dest: 'LHR 倫敦希斯路' },
+      { no: 'CX715', airline: 'Cathay Pacific', origin: 'SIN 新加坡', dest: 'BKK 曼谷' }
+    ];
+
+    const CONNECTING_TEMPLATES = [
+      { no: 'CX520', airline: 'Cathay Pacific', dest: 'NRT 東京成田' },
+      { no: 'CX408', airline: 'Cathay Pacific', dest: 'TPE 台北桃園' },
+      { no: 'UO870', airline: 'HK Express', dest: 'HND 東京羽田' },
+      { no: 'HX707', airline: 'Hong Kong Airlines', dest: 'DPS 峇里島' },
+      { no: 'CX101', airline: 'Cathay Pacific', dest: 'SYD 悉尼' },
+      { no: 'CX659', airline: 'Cathay Pacific', dest: 'SIN 新加坡' }
+    ];
+
+    const PAX_NAMES = [
+      { name: 'CHAN, TAI MAN', gender: 'M', face: '👨🏻' },
+      { name: 'WONG, SIU MING', gender: 'M', face: '👴🏻' },
+      { name: 'LEE, KA YAN', gender: 'F', face: '👩🏻' },
+      { name: 'CHEUNG, MEI LING', gender: 'F', face: '👵🏻' },
+      { name: 'LAU, CHI KEUNG', gender: 'M', face: '🧔🏻' },
+      { name: 'NG, WING SZE', gender: 'F', face: '👩🏻‍💼' },
+      { name: 'HO, MAN KIT', gender: 'M', face: '👨🏻‍💼' },
+      { name: 'LAM, HOI YING', gender: 'F', face: '👱🏻‍♀️' },
+      { name: 'CHENG, YAT LONG', gender: 'M', face: '🧑🏻' },
+      { name: 'KWOK, CHING MAN', gender: 'F', face: '👩🏻‍🦱' }
+    ];
+
+    // --- Game State ---
+    const state = {
+      stage: 1, // 1: Pre-Arrival, 2: Arrival Gate, 3: Departure Gate
+      score: 100,
+      complaints: 0,
+      pilRead: false,
+      activePhoneApp: 'HOME', // HOME, ALLXXXX, AIRLINE_OPS, HKG, DOC_CHECK
+      currentDocPaxId: null,
+      docViewTab: 'PASSPORT', // PASSPORT or VISA
+
+      // Flight Data
+      arrFlight: null,
+      depFlight: null,
+      gateNo: 24,
+      transferFlights: [],
+
+      // Stage 1 Checklist
+      s1Wheelchairs: [], // { id, name, code, narrowAisle, transfer, booked }
+      s1UrgentTransfer: null, // { flightNo, dest, count, contacted, decision: 'WAIT'|'NO_WAIT', handedOver }
+      s1AmbulanceNeeded: false, // 10% chance
+      s1AmbulanceCalled: false,
+      s1SpecialNotes: [], // VIP, UM, MAAS
+
+      // Player Entity
+      player: {
+        x: 400,
+        y: 420,
+        targetX: null,
+        targetY: null,
+        speed: 255,
+        headBubble: null, // e.g., { text: 'GATE 512', color: '#38bdf8', timer: 12 }
+        finalCall: false
+      },
+
+      // Input
+      keys: {},
+
+      // Stage 2 Entities
+      stage2SpecialQueue: [],
+      stage2SpawnTimer: 1.5,
+      stage2NormalSpawnTimer: 0.4,
+      stage2Clearing: false,
+      stage2CompletedCount: 0,
+      stage2TotalSpecial: 0,
+      normalPax: [],
+      specialPax: [],
+      toiletZone: { x: 0, y: 0, w: 46, h: 46 }, // ~1cm x 1cm bottom right
+
+      // Stage 3 Entities & Phases
+      // Phases: 'PREP_DOC_WC' (STD -50m to -40m) -> 'ZONE_QUEUE' (STD -40m to -30m) -> 'BOARDING' (STD -30m to -20m) -> 'FINAL_CALL' (STD -20m) -> 'DONE'
+      s3Phase: 'PREP_DOC_WC',
+      s3Wheelchairs: [],
+      s3DocPax: [],
+      s3QueuePax: [], // Business + Zone C/B/A passengers
+      s3CurrentZone: 'C', // C -> B -> A
+      s3ZoneTimer: 20,
+      s3BizAlertActive: false,
+      s3BizPaxId: null,
+      s3BizTimer: 7.0,
+      s3BizTriggeredOnce: false,
+      s3BoardingTimer: 0,
+      counterPos: { x: 0, y: 0 },
+      bizQueuePos: { x: 0, y: 0 },
+      econQueuePos: { x: 0, y: 0 },
+      boardingGateDoor: { x: 0, y: 0 }
+    };
+
+    // --- DOM Elements ---
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+
+    const elHudStageBadge = document.getElementById('hudStageBadge');
+    const elHudStageName = document.getElementById('hudStageName');
+    const elHudFlightNo = document.getElementById('hudFlightNo');
+    const elHudGateNo = document.getElementById('hudGateNo');
+    const elHudClock = document.getElementById('hudClock');
+    const elHudObjective = document.getElementById('hudObjective');
+    const elHudScore = document.getElementById('hudScore');
+    const elHudComplaints = document.getElementById('hudComplaints');
+    const elPilUnreadDot = document.getElementById('pilUnreadDot');
+
+    const elPilModal = document.getElementById('pilModal');
+    const elPilContent = document.getElementById('pilContent');
+    const elPilSubHeader = document.getElementById('pilSubHeader');
+
+    const elPhoneModal = document.getElementById('phoneModal');
+    const elPhoneBody = document.getElementById('phoneBody');
+    const elPhoneAppTitle = document.getElementById('phoneAppTitle');
+
+    const elInterModal = document.getElementById('interactionModal');
+    const elInterIcon = document.getElementById('interIcon');
+    const elInterTitle = document.getElementById('interTitle');
+    const elInterSubtitle = document.getElementById('interSubtitle');
+    const elInterBody = document.getElementById('interBody');
+    const elInterButtons = document.getElementById('interButtons');
+
+    const elOverlayModal = document.getElementById('overlayModal');
+    const elOverlayTitle = document.getElementById('overlayTitle');
+    const elOverlayDesc = document.getElementById('overlayDesc');
+    const elBtnOverlayAction = document.getElementById('btnOverlayAction');
+
+    const elBtnDocCheckTrigger = document.getElementById('btnDocCheckTrigger');
+    const elBtnStartStage2 = document.getElementById('btnStartStage2');
+    const elBtnStartStage3 = document.getElementById('btnStartStage3');
+    const elBizAlertBanner = document.getElementById('bizAlertBanner');
+    const elBizCountdownText = document.getElementById('bizCountdownText');
+
+    // --- Utility Functions ---
+    function pickRandom(arr) {
+      return arr[Math.floor(Math.random() * arr.length)];
+    }
+
+    function showToast(msg, type = 'info') {
+      const container = document.getElementById('toastContainer');
+      const div = document.createElement('div');
+      const styles = {
+        info: 'bg-slate-800/95 border-sky-400 text-sky-100',
+        success: 'bg-emerald-950/95 border-emerald-400 text-emerald-100',
+        error: 'bg-rose-950/95 border-rose-400 text-rose-100',
+        warn: 'bg-amber-950/95 border-amber-400 text-amber-100'
+      };
+      div.className = `px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm font-bold shadow-xl backdrop-blur-md transition-all duration-300 ${styles[type] || styles.info}`;
+      div.textContent = msg;
+      container.appendChild(div);
+      setTimeout(() => {
+        div.style.opacity = '0';
+        div.style.transform = 'translateX(20px)';
+        setTimeout(() => div.remove(), 300);
+      }, 3400);
+    }
+
+    function addScore(delta, reason) {
+      state.score = Math.max(0, state.score + delta);
+      if (delta < 0) {
+        state.complaints += 1;
+        SoundFX.error();
+        showToast(`⚠️ 扣 ${Math.abs(delta)} 分（投訴 +1）：${reason}`, 'error');
+      } else {
+        SoundFX.success();
+        showToast(`✅ +${delta} 分：${reason}`, 'success');
+      }
+      updateHud();
+    }
+
+    function updateHud() {
+      elHudScore.textContent = state.score;
+      elHudComplaints.textContent = state.complaints;
+      elHudGateNo.textContent = `GATE ${state.gateNo}`;
+
+      if (state.stage === 1) {
+        elHudStageBadge.textContent = 'STAGE 1/3';
+        elHudStageName.textContent = '到達前準備';
+        elHudFlightNo.textContent = `${state.arrFlight.no} (${state.arrFlight.origin.split(' ')[0]}→HKG)`;
+        elHudClock.textContent = 'ETA -15m';
+      } else if (state.stage === 2) {
+        elHudStageBadge.textContent = 'STAGE 2/3';
+        elHudStageName.textContent = '到達閘口接機';
+        elHudFlightNo.textContent = `${state.arrFlight.no} 落機中`;
+        elHudClock.textContent = 'ATA 00m';
+      } else if (state.stage === 3) {
+        elHudStageBadge.textContent = 'STAGE 3/3';
+        elHudStageName.textContent = '離港登機閘口';
+        elHudFlightNo.textContent = `${state.depFlight.no} (HKG→${state.depFlight.dest.split(' ')[0]})`;
+        if (state.s3Phase === 'PREP_DOC_WC') elHudClock.textContent = 'STD -48m';
+        else if (state.s3Phase === 'ZONE_QUEUE') elHudClock.textContent = 'STD -40m';
+        else if (state.s3Phase === 'BOARDING') elHudClock.textContent = 'STD -30m';
+        else elHudClock.textContent = 'STD -20m (FINAL)';
+      }
+    }
+
+    // --- Resize & Layout Anchors ---
+    function resizeCanvas() {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+      const w = canvas.width;
+      const h = canvas.height;
+
+      // Stage 2 Toilet Logo at bottom right (~1cm x 1cm = 46px x 46px), shifted up ~2cm (76px) to avoid browser bottom bar
+      state.toiletZone = {
+        x: w - 64,
+        y: h - 140,
+        w: 46,
+        h: 46
+      };
+
+      // Stage 3 Anchors
+// ... existing code ... -->
